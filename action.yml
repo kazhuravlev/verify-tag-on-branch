@@ -1,0 +1,76 @@
+name: Verify tag is on branch
+description: Fail the workflow when the pushed tag points to a commit that is not part of the given (default) branch.
+author: kazhuravlev
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  branch:
+    description: Branch that must contain the tagged commit. Defaults to the repository default branch.
+    required: false
+    default: ""
+  token:
+    description: Token used to query the GitHub API. Needs `contents: read`.
+    required: false
+    default: ${{ github.token }}
+  only-tags:
+    description: When `true`, the check runs only for tag refs and is skipped for any other ref (branch push, workflow_dispatch on a branch, ...).
+    required: false
+    default: "true"
+  fail:
+    description: When `true`, the action fails if the commit is not on the branch. When `false`, it only sets the outputs.
+    required: false
+    default: "true"
+
+outputs:
+  on-branch:
+    description: "`true` when the commit is part of the branch (or the check was skipped), `false` otherwise."
+    value: ${{ steps.verify.outputs.on-branch }}
+  status:
+    description: Raw comparison status reported by GitHub (`identical`, `behind`, `ahead`, `diverged`) or `skipped`.
+    value: ${{ steps.verify.outputs.status }}
+
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_ONLY_TAGS: ${{ inputs.only-tags }}
+        INPUT_FAIL: ${{ inputs.fail }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        set -euo pipefail
+
+        branch="${INPUT_BRANCH:-${DEFAULT_BRANCH}}"
+        if [ -z "${branch}" ]; then
+          echo "::error::Unable to detect the default branch; set the 'branch' input explicitly."
+          exit 1
+        fi
+
+        if [ "${INPUT_ONLY_TAGS}" = "true" ] && [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+          echo "Ref ${GITHUB_REF} is not a tag; skipping the check."
+          echo "on-branch=true" >> "${GITHUB_OUTPUT}"
+          echo "status=skipped" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+
+        # compare/<base>...<head>: "behind" or "identical" means <head> is reachable from <base>.
+        status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${branch}...${GITHUB_SHA}" --jq .status)"
+        echo "status=${status}" >> "${GITHUB_OUTPUT}"
+        echo "${GITHUB_REF_NAME} (${GITHUB_SHA}) is '${status}' relative to ${branch}"
+
+        if [ "${status}" = "behind" ] || [ "${status}" = "identical" ]; then
+          echo "on-branch=true" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+
+        echo "on-branch=false" >> "${GITHUB_OUTPUT}"
+        if [ "${INPUT_FAIL}" = "true" ]; then
+          echo "::error::${GITHUB_REF_NAME} (${GITHUB_SHA}) does not point to a commit on '${branch}'."
+          exit 1
+        fi
+        echo "::warning::${GITHUB_REF_NAME} (${GITHUB_SHA}) does not point to a commit on '${branch}'."

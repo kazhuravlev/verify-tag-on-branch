@@ -1,0 +1,46 @@
+name: Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Non-tag refs are skipped by default
+        id: skipped
+        uses: ./
+      - shell: bash
+        run: test "${{ steps.skipped.outputs.status }}" = "skipped" && test "${{ steps.skipped.outputs.on-branch }}" = "true"
+
+      - name: Current commit against the default branch
+        id: current
+        uses: ./
+        with:
+          only-tags: "false"
+          fail: "false"
+      - shell: bash
+        env:
+          EXPECTED: ${{ github.event_name == 'push' && 'true' || 'false' }}
+        run: test "${{ steps.current.outputs.on-branch }}" = "${EXPECTED}"
+
+      - name: Missing commit must fail
+        id: failing
+        continue-on-error: true
+        uses: ./
+        with:
+          only-tags: "false"
+          branch: this-branch-does-not-exist
+      - shell: bash
+        run: test "${{ steps.failing.outcome }}" = "failure"
